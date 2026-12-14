@@ -154,6 +154,13 @@ func newFile(fd int, name string, kind newFileKind, nonBlocking bool) *File {
 
 	pollable := kind == kindOpenFile || kind == kindPipe || kind == kindSock || nonBlocking
 
+	// On linux/wasm a blocking pipe or terminal handed to NewFile is waited
+	// on with the poller while staying in blocking mode (see waitsBeforeIO).
+	waitBeforeIO := kind == kindNewFile && !nonBlocking && waitsBeforeIO(fd)
+	if waitBeforeIO {
+		pollable = true
+	}
+
 	// Things like regular files and FIFOs in kqueue on *BSD/Darwin
 	// may not work properly (or accurately according to its manual).
 	// As a result, we should avoid adding those to the kqueue-based
@@ -201,6 +208,8 @@ func newFile(fd int, name string, kind newFileKind, nonBlocking bool) *File {
 			if kind == kindSock {
 				f.nonblock = true // tell Fd to return blocking descriptor
 			}
+		} else if waitBeforeIO {
+			f.pfd.WaitBeforeIO = true
 		} else if err := syscall.SetNonblock(fd, true); err == nil {
 			f.nonblock = true
 			clearNonBlock = true

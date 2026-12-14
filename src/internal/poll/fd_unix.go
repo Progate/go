@@ -45,6 +45,11 @@ type FD struct {
 
 	// Whether this is a file rather than a network socket.
 	isFile bool
+
+	// Whether to wait on the poller until a read or write would not block,
+	// for a pollable descriptor left in blocking mode. Only the linux/wasm
+	// port sets it (see fd_wait_ready_linux_wasm.go).
+	WaitBeforeIO bool
 }
 
 // Init initializes the FD. The Sysfd field should already be set.
@@ -163,6 +168,9 @@ func (fd *FD) Read(p []byte) (int, error) {
 		p = p[:maxRW]
 	}
 	for {
+		if err := fd.waitReady(false); err != nil {
+			return 0, err
+		}
 		n, err := ignoringEINTRIO(syscall.Read, fd.Sysfd, p)
 		if err != nil {
 			n = 0
@@ -375,6 +383,9 @@ func (fd *FD) Write(p []byte) (int, error) {
 		max := len(p)
 		if fd.IsStream && max-nn > maxRW {
 			max = nn + maxRW
+		}
+		if err := fd.waitReady(true); err != nil {
+			return nn, err
 		}
 		n, err := ignoringEINTRIO(syscall.Write, fd.Sysfd, p[nn:max])
 		if n > 0 {
